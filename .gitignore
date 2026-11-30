@@ -22,3 +22,16 @@ Thumbs.db
 # local env
 .env
 .env.local
+
+# generated 3D assets — reproducible from tools/blender, too heavy for git
+public/models/*.glb
+public/models/*.png
+public/models/*.ktx2
+public/models/*.webp
+
+# blender bake previews
+tools/preview/
+
+# sculpt sources can be large; commit deliberately, not by accident
+*.blend1
+
