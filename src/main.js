@@ -277,24 +277,39 @@ const bumpTex = (() => {
  * ------------------------------------------------------------------ */
 
 const glassGeo = createGlassGeometry();
+// Stylised glass, matched to the low-poly popcorn: no transmission, no
+// refraction, no dispersion. A cartoon prop is a translucent shell with a
+// crisp highlight, not a physically refracting volume.
 const glassMat = new THREE.MeshPhysicalMaterial({
-  color: 0xffffff,
+  color: 0xeaf4ff,
   metalness: 0,
-  roughness: 0.02,
-  transmission: 1,
-  thickness: 0.55,
-  ior: 1.52,
-  dispersion: 0.45,
+  roughness: 0.03,
+  ior: 1.45,
+  specularIntensity: 1.4,
   clearcoat: 1,
-  clearcoatRoughness: 0.03,
-  attenuationColor: new THREE.Color(0xe6f3ff),
-  attenuationDistance: 2.4,
-  specularIntensity: 1,
-  envMapIntensity: 1.5,
-  side: THREE.DoubleSide,
+  clearcoatRoughness: 0.02,
+  envMapIntensity: 0.45,
   transparent: true,
-  opacity: 1,
+  // the shader below overrides alpha per fragment, so this only matters as a
+  // fallback if the shader hook ever stops matching
+  opacity: 0.13,
+  depthWrite: false,
+  side: THREE.DoubleSide,
 });
+
+// Fresnel alpha: nearly clear where we look straight through, bright at the
+// rim. This is what makes a translucent shell read as glass rather than as a
+// milky screen — no refraction involved, just the way light grazes a surface.
+glassMat.onBeforeCompile = (shader) => {
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <dithering_fragment>',
+    `
+    float rim = 1.0 - abs(dot(normalize(vViewPosition), normal));
+    gl_FragColor.a = mix(0.05, 0.8, pow(rim, 2.5));
+    #include <dithering_fragment>
+    `
+  );
+};
 
 const glass = new THREE.Mesh(glassGeo, glassMat);
 glass.castShadow = false;
