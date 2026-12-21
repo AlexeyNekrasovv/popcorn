@@ -5,6 +5,8 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 
 import {
@@ -403,8 +405,66 @@ buildStaticWorld();
 const kernelGeo = createKernelGeometry();
 const kernelPositions = kernelGeo.attributes.position.array;
 
-const popcornGeos = Array.from({ length: 5 }, () => createPopcornGeometry());
-const popcornHullPoints = popcornGeos.map((g) => g.attributes.position.array);
+// Popped popcorn. Loaded from an authored asset (CC-BY-4.0, bot.krum) rather
+// than generated: at gameplay distance a clean authored silhouette beats a
+// procedural blob, and it costs 106 triangles instead of 14 000. The
+// procedural pool stays as a fallback so the game still runs without the file.
+const POPCORN_MODEL_URL = '/models/popcorn_item.glb';
+const POPCORN_SIZE = 0.35; // largest side of one piece, in world units
+
+let popcornGeos = Array.from({ length: 5 }, () => createPopcornGeometry());
+let popcornHullPoints = popcornGeos.map((g) => g.attributes.position.array);
+
+async function loadPopcornTemplate() {
+  const gltf = await new GLTFLoader().loadAsync(POPCORN_MODEL_URL);
+
+  gltf.scene.updateWorldMatrix(true, true);
+  let src = null;
+  gltf.scene.traverse((o) => {
+    if (o.isMesh && !src) src = o;
+  });
+  if (!src) throw new Error('popcorn model has no mesh');
+
+  let geo = src.geometry.clone();
+  geo.applyMatrix4(src.matrixWorld); // bake the node hierarchy into the mesh
+
+  // The asset ships flat (per-face) normals, so it renders as faceted crystal
+  // chunks next to the smooth glass. Welding the duplicate vertices and
+  // recomputing normals keeps the authored silhouette but reads as a soft
+  // puffed shape. Flip to false to keep the file exactly as authored.
+  const SMOOTH_NORMALS = true;
+  if (SMOOTH_NORMALS) {
+    geo.deleteAttribute('normal');
+    const welded = mergeVertices(geo, 1e-4);
+    welded.computeVertexNormals();
+    geo.dispose();
+    geo = welded;
+  }
+
+  // the asset is authored at ~1000 units across; bring it to game scale and
+  // centre it, since the physics body is placed by its centre
+  geo.computeBoundingBox();
+  const center = new THREE.Vector3();
+  const size = new THREE.Vector3();
+  geo.boundingBox.getCenter(center);
+  geo.boundingBox.getSize(size);
+  const f = POPCORN_SIZE / Math.max(size.x, size.y, size.z);
+
+  geo.translate(-center.x, -center.y, -center.z);
+  geo.scale(f, f, f);
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+
+  const mat = src.material.clone();
+  mat.roughness = 0.85;
+  mat.metalness = 0.0;
+  mat.envMapIntensity = 0.6;
+
+  popcornGeos = [geo];
+  popcornHullPoints = [geo.attributes.position.array];
+  // the asset brings its own painted texture, so it replaces the palette
+  popcornMats = [mat];
+}
 
 // kernels are not one uniform colour: real ones vary from pale straw
 // to deep amber depending on the variety and how dry they are
@@ -423,7 +483,7 @@ const kernelMats = [0xefa92b, 0xd99420, 0xf3bb45, 0xc9851c, 0xe8a336].map(
     })
 );
 
-const popcornMats = [0xfdf3e1, 0xf7e8cd, 0xfff8ec, 0xf2e0bd].map(
+let popcornMats = [0xfdf3e1, 0xf7e8cd, 0xfff8ec, 0xf2e0bd].map(
   (color) =>
     new THREE.MeshPhysicalMaterial({
       color,
@@ -793,6 +853,10 @@ function animate() {
   composer.render();
   requestAnimationFrame(animate);
 }
+
+await loadPopcornTemplate().catch((err) => {
+  console.warn('[popcorn] asset missing, using the procedural pool:', err.message);
+});
 
 spawnKernels();
 animate();

@@ -15,7 +15,7 @@ import math
 import os
 import random
 import sys
-from mathutils import Vector
+from mathutils import Matrix, Vector, noise as mnoise
 
 # --------------------------------------------------------------------------
 # args
@@ -37,6 +37,7 @@ SEED = int(arg("--seed", "1"))
 OUT = arg("--out", "popcorn")
 LOW_TARGET = int(arg("--tris", "14000"))
 TEX_SIZE = int(arg("--tex", "1024"))
+INPUT = arg("--input", None)
 
 OUT_DIR = os.path.dirname(os.path.abspath(OUT))
 BASE = os.path.basename(OUT)
@@ -66,80 +67,116 @@ def select_only(obj):
 
 
 # --------------------------------------------------------------------------
-# 1. petals: big flattened lobes radiating from a core
+# 1. high-poly source
+#    --input takes an authored model (glb/obj/fbx) as the shape base instead
+#    of generating petals. An artist-made silhouette beats anything assembled
+#    from primitives; the pipeline then adds what such assets lack: smooth
+#    shading, surface relief and a baked normal map.
 # --------------------------------------------------------------------------
 
-parts = []
+if INPUT:
+    print(f"[popcorn] importing {INPUT}")
+    bpy.ops.import_scene.gltf(filepath=INPUT)
 
+    meshes = [o for o in bpy.context.selected_objects if o.type == "MESH"]
+    if not meshes:
+        meshes = [o for o in scene.objects if o.type == "MESH"]
+    if not meshes:
+        raise SystemExit(f"no mesh found in {INPUT}")
 
-def add_petal(direction, length, width, thick, dist):
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, radius=1.0)
-    ob = bpy.context.active_object
-    ob.scale = (width, length, thick)
-    ob.rotation_euler = direction.to_track_quat("Y", "Z").to_euler()
-    ob.location = direction * dist
-    parts.append(ob)
-    return ob
+    bpy.ops.object.select_all(action="DESELECT")
+    for ob in meshes:
+        ob.select_set(True)
+        bpy.context.view_layer.objects.active = ob
+        bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM")
 
+    bpy.ops.object.join()
+    popcorn = bpy.context.active_object
+    popcorn.name = "PopcornHigh"
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
-# core lump, so the middle is solid rather than hollow
-bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, radius=0.062)
-core = bpy.context.active_object
-core.scale = (1.0, 0.95, 0.85)
-parts.append(core)
+    # normalise to the size the rest of the pipeline is tuned for
+    dims = popcorn.dimensions
+    f = 0.35 / max(dims.x, dims.y, dims.z)
+    popcorn.data.transform(Matrix.Scale(f, 4))
+    popcorn.data.update()
 
-petal_count = random.randint(5, 7)
-base_angle = random.uniform(0, math.tau)
+    for ob in list(scene.objects):
+        if ob.type == "EMPTY":
+            bpy.data.objects.remove(ob, do_unlink=True)
 
-for i in range(petal_count):
-    # petals fan around the equator, tilted up or down a little
-    a = base_angle + (i / petal_count) * math.tau + random.uniform(-0.25, 0.25)
-    tilt = random.uniform(-0.75, 0.75)
-    direction = Vector(
-        (
-            math.cos(a) * math.cos(tilt),
-            math.sin(tilt),
-            math.sin(a) * math.cos(tilt),
+    print(f"[popcorn] imported mesh: {len(popcorn.data.polygons)} faces, "
+          f"scaled x{f:.6f}")
+else:
+    parts = []
+
+    def add_petal(direction, length, width, thick, dist):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, radius=1.0)
+        ob = bpy.context.active_object
+        ob.scale = (width, length, thick)
+        ob.rotation_euler = direction.to_track_quat("Y", "Z").to_euler()
+        ob.location = direction * dist
+        parts.append(ob)
+        return ob
+
+    # core lump, so the middle is solid rather than hollow
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, radius=0.062)
+    core = bpy.context.active_object
+    core.scale = (1.0, 0.95, 0.85)
+    parts.append(core)
+
+    petal_count = random.randint(5, 7)
+    base_angle = random.uniform(0, math.tau)
+
+    for i in range(petal_count):
+        # petals fan around the equator, tilted up or down a little
+        a = base_angle + (i / petal_count) * math.tau + random.uniform(-0.25, 0.25)
+        tilt = random.uniform(-0.75, 0.75)
+        direction = Vector(
+            (
+                math.cos(a) * math.cos(tilt),
+                math.sin(tilt),
+                math.sin(a) * math.cos(tilt),
+            )
+        ).normalized()
+
+        add_petal(
+            direction,
+            length=random.uniform(0.085, 0.125),
+            width=random.uniform(0.060, 0.082),
+            thick=random.uniform(0.032, 0.048),
+            dist=random.uniform(0.045, 0.070),
         )
-    ).normalized()
 
-    add_petal(
-        direction,
-        length=random.uniform(0.085, 0.125),
-        width=random.uniform(0.060, 0.082),
-        thick=random.uniform(0.032, 0.048),
-        dist=random.uniform(0.045, 0.070),
-    )
-
-# small flaps tucked between the big petals — real popcorn has them
-for i in range(random.randint(2, 4)):
-    a = random.uniform(0, math.tau)
-    tilt = random.uniform(-0.9, 0.9)
-    direction = Vector(
-        (
-            math.cos(a) * math.cos(tilt),
-            math.sin(tilt),
-            math.sin(a) * math.cos(tilt),
+    # small flaps tucked between the big petals — real popcorn has them
+    for i in range(random.randint(2, 4)):
+        a = random.uniform(0, math.tau)
+        tilt = random.uniform(-0.9, 0.9)
+        direction = Vector(
+            (
+                math.cos(a) * math.cos(tilt),
+                math.sin(tilt),
+                math.sin(a) * math.cos(tilt),
+            )
+        ).normalized()
+        add_petal(
+            direction,
+            length=random.uniform(0.045, 0.060),
+            width=random.uniform(0.032, 0.045),
+            thick=random.uniform(0.022, 0.030),
+            dist=random.uniform(0.075, 0.095),
         )
-    ).normalized()
-    add_petal(
-        direction,
-        length=random.uniform(0.045, 0.060),
-        width=random.uniform(0.032, 0.045),
-        thick=random.uniform(0.022, 0.030),
-        dist=random.uniform(0.075, 0.095),
-    )
 
-bpy.ops.object.select_all(action="DESELECT")
-for ob in parts:
-    ob.select_set(True)
-bpy.context.view_layer.objects.active = parts[0]
-bpy.ops.object.join()
-popcorn = bpy.context.active_object
-popcorn.name = "PopcornHigh"
-bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    bpy.ops.object.select_all(action="DESELECT")
+    for ob in parts:
+        ob.select_set(True)
+    bpy.context.view_layer.objects.active = parts[0]
+    bpy.ops.object.join()
+    popcorn = bpy.context.active_object
+    popcorn.name = "PopcornHigh"
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
-print(f"[popcorn] petals joined: {len(popcorn.data.polygons)} faces")
+    print(f"[popcorn] petals joined: {len(popcorn.data.polygons)} faces")
 
 # --------------------------------------------------------------------------
 # 2. voxel remesh -> one clean, closed surface
