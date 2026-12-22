@@ -29,10 +29,6 @@ public/models/*.png
 public/models/*.ktx2
 public/models/*.webp
 
-# ...except the authored popcorn asset: it is a source file, not build output.
-# CC-BY-4.0, author bot.krum — attribution required, see README.
-!public/models/popcorn_item.glb
-
 # blender bake previews
 tools/preview/
 
