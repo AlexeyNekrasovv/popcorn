@@ -498,20 +498,81 @@ const kernelMats = [0xefa92b, 0xd99420, 0xf3bb45, 0xc9851c, 0xe8a336].map(
     })
 );
 
-let popcornMats = [0xfdf3e1, 0xf7e8cd, 0xfff8ec, 0xf2e0bd].map(
+// Tileable value-noise texture, generated at startup. Used twice: low
+// contrast for roughness (unevenly matte surface) and high contrast for the
+// bump (the actual grain). A near-flat grey canvas, which is what the first
+// bump attempt used, produces no visible relief at any sane bumpScale.
+function makeNoiseTexture({ size = 256, period = 16, octaves = 4, base = 110, contrast = 145, repeat = 2 }) {
+  const data = new Uint8Array(size * size * 4);
+
+  const hash = (x, y, k) => {
+    const h = Math.sin(x * 127.1 + y * 311.7 + k * 74.7) * 43758.5453;
+    return h - Math.floor(h);
+  };
+  const vnoise = (x, y, k) => {
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    const xf = x - xi;
+    const yf = y - yi;
+    const u = xf * xf * (3 - 2 * xf);
+    const w = yf * yf * (3 - 2 * yf);
+    const a = hash(xi % period, yi % period, k);
+    const b = hash((xi + 1) % period, yi % period, k);
+    const c = hash(xi % period, (yi + 1) % period, k);
+    const d = hash((xi + 1) % period, (yi + 1) % period, k);
+    return (a * (1 - u) + b * u) * (1 - w) + (c * (1 - u) + d * u) * w;
+  };
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let n = 0;
+      let amp = 0.5;
+      let f = 1;
+      for (let o = 0; o < octaves; o++) {
+        n += vnoise((x / size) * period * f, (y / size) * period * f, o) * amp;
+        amp *= 0.5;
+        f *= 2;
+      }
+      const v = Math.max(0, Math.min(255, base + n * contrast));
+      const i = (y * size + x) * 4;
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+      data[i + 3] = 255;
+    }
+  }
+
+  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(repeat, repeat);
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
+
+const popcornRoughTex = makeNoiseTexture({ period: 16, octaves: 4, base: 110, contrast: 145, repeat: 2 });
+const popcornBumpTex = makeNoiseTexture({ period: 26, octaves: 3, base: 128, contrast: 300, repeat: 2 });
+
+// Procedural popcorn material. Colour lives in the vertex colours (cream on
+// exposed petals, toasted in the crevices), so the base colour stays white.
+let popcornMats = [0xffffff].map(
   (color) =>
     new THREE.MeshPhysicalMaterial({
       color,
-      roughness: 0.82,
+      vertexColors: true,
+      roughness: 0.95,
+      roughnessMap: popcornRoughTex,
       metalness: 0,
       clearcoat: 0.04,
       clearcoatRoughness: 0.9,
-      sheen: 0.5,
-      sheenColor: new THREE.Color(0xffeccb),
-      sheenRoughness: 0.7,
-      envMapIntensity: 0.6,
-      bumpMap: bumpTex,
-      bumpScale: 0.03,
+      sheen: 0.35,
+      sheenColor: new THREE.Color(0xffe9c4),
+      sheenRoughness: 0.8,
+      envMapIntensity: 0.55,
+      bumpMap: popcornBumpTex,
+      bumpScale: 1.2,
     })
 );
 
@@ -869,9 +930,16 @@ function animate() {
   requestAnimationFrame(animate);
 }
 
-await loadPopcornTemplate().catch((err) => {
-  console.warn('[popcorn] asset missing, using the procedural pool:', err.message);
-});
+// ?popcorn=procedural forces the generated popcorn — handy for comparing it
+// against the authored asset without touching the code.
+const FORCE_PROCEDURAL =
+  new URLSearchParams(location.search).get('popcorn') === 'procedural';
+
+if (!FORCE_PROCEDURAL) {
+  await loadPopcornTemplate().catch((err) => {
+    console.warn('[popcorn] asset missing, using the procedural pool:', err.message);
+  });
+}
 
 spawnKernels();
 animate();

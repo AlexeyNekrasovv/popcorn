@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ImprovedNoise } from 'three/examples/jsm/math/ImprovedNoise.js';
+import { makeNoise3D } from './noise.js';
 
 const noise = new ImprovedNoise();
 
@@ -103,85 +104,108 @@ export function createKernelGeometry() {
  * it is a bunch of crumpled, semi-translucent puffs fused together.
  * ------------------------------------------------------------------ */
 
-export function createPopcornGeometry() {
+export function createPopcornGeometry(seed = Math.random() * 1000) {
+  const noise3 = makeNoise3D(Math.floor(seed) + 1);
+
+  // 5-7 overlapping spheres of different size: the "cloud" of a popped
+  // kernel. A single deformed sphere always reads as a ball, however much
+  // noise you put on it, because its silhouette stays a sphere.
+  const lobeCount = 5 + Math.floor(Math.random() * 3);
   const parts = [];
+  const lobes = [];
 
-  const makeLobe = (radius, flatten, seed, detail = 2) => {
-    let lobe = new THREE.IcosahedronGeometry(radius, detail);
-    lobe.deleteAttribute('uv');
-    lobe.deleteAttribute('normal');
-    lobe = mergeVertices(lobe, 1e-4);
+  for (let i = 0; i < lobeCount; i++) {
+    // golden-angle spread over the sphere
+    const t = (i + 0.5) / lobeCount;
+    const phi = Math.acos(1 - 2 * t);
+    const theta = i * 2.3999632;
+    const dir = new THREE.Vector3(
+      Math.sin(phi) * Math.cos(theta),
+      Math.cos(phi),
+      Math.sin(phi) * Math.sin(theta)
+    );
 
-    const p = lobe.attributes.position;
-    const v = new THREE.Vector3();
-    // the fold field has to scale with lobe size, otherwise a small lobe
-    // just shrinks uniformly instead of getting creased
-    const foldFreq = 0.62 / radius;
+    const radius = 0.052 + Math.random() * 0.042;
+    const dist = 0.05 + Math.random() * 0.032;
 
-    for (let j = 0; j < p.count; j++) {
-      v.fromBufferAttribute(p, j);
-      const n1 = noise.noise(
-        v.x * foldFreq + seed,
-        v.y * foldFreq + seed,
-        v.z * foldFreq + seed
-      );
-      const n2 = noise.noise(v.x * 22 - seed, v.y * 22 + seed, v.z * 22 - seed);
-      const n3 = noise.noise(v.x * 52 + seed, v.y * 52 - seed, v.z * 52 + seed);
+    // non-spherical on purpose: squashed and stretched lobes break the
+    // "bunch of balls" read
+    const g = new THREE.SphereGeometry(1, 24, 16);
+    g.scale(
+      radius * (0.85 + Math.random() * 0.35),
+      radius * (0.68 + Math.random() * 0.42),
+      radius * (0.85 + Math.random() * 0.35)
+    );
+    g.rotateX(Math.random() * 6.28);
+    g.rotateY(Math.random() * 6.28);
+    g.rotateZ(Math.random() * 6.28);
 
-      const fold = Math.exp(-Math.pow(n1 / 0.09, 2));
+    const center = dir.clone().multiplyScalar(dist);
+    g.translate(center.x, center.y * 0.9, center.z);
 
-      v.multiplyScalar(1 + n2 * 0.05 + n3 * 0.03 - fold * 0.22);
-      v.z *= flatten; // puffs are expanded flakes, not balls
-      p.setXYZ(j, v.x, v.y, v.z);
+    parts.push(g);
+    lobes.push({ center, radius });
+  }
+
+  const geo = mergeGeometries(parts, false);
+  const pos = geo.attributes.position;
+  const nrm = geo.attributes.normal;
+
+  // ---- vertex colours: proximity to the seam between lobes ------------
+  // Colouring only the buried vertices is invisible — they are hidden
+  // inside the crease anyway. Instead tint a band around every seam and
+  // fade it out over the exposed petal, so the toasted colour lands on
+  // geometry the camera can actually see.
+  const CREAM = new THREE.Color(0xfff4dc);
+  const TOASTED = new THREE.Color(0x8a430c);
+  const SEAM_BAND = 0.022;
+  const colors = new Float32Array(pos.count * 3);
+  const v = new THREE.Vector3();
+  const perLobe = pos.count / lobeCount; // every sphere has the same vert count
+
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const own = Math.min(lobeCount - 1, Math.floor(i / perLobe));
+
+    let near = 0;
+    for (let j = 0; j < lobeCount; j++) {
+      if (j === own) continue;
+      // signed distance to the neighbour's surface, 0 exactly on the seam
+      const d = v.distanceTo(lobes[j].center) - lobes[j].radius;
+      if (d < SEAM_BAND) {
+        near = Math.max(near, 1 - Math.max(d, 0) / SEAM_BAND);
+      }
     }
 
-    lobe.computeVertexNormals();
-    return lobe;
-  };
-
-  // Real popcorn is a shell of many small puffs, not a few big lobes and
-  // not a solid ball: the lobes have to sit ON the surface and protrude,
-  // otherwise they merge into one smooth mass and the bumps disappear.
-  const lobes = 24 + Math.floor(Math.random() * 8);
-
-  for (let i = 0; i < lobes; i++) {
-    const u = Math.random() * 2 - 1;
-    const t = Math.random() * Math.PI * 2;
-    const s = Math.sqrt(1 - u * u);
-    const dir = new THREE.Vector3(s * Math.cos(t), u, s * Math.sin(t));
-
-    const radius = 0.045 + Math.random() * 0.038;
-    const dist = 0.088 + Math.random() * 0.022;
-
-    const lobe = makeLobe(radius, 0.42 + Math.random() * 0.38, i * 17.9 + 2.3, 2);
-    lobe.rotateX(Math.random() * 6.28);
-    lobe.rotateY(Math.random() * 6.28);
-    lobe.rotateZ(Math.random() * 6.28);
-    lobe.translate(dir.x * dist, dir.y * dist * 0.88, dir.z * dist);
-    parts.push(lobe);
+    // break the band up so it does not read as a clean painted ring
+    const wobble = noise3(v.x * 26 + 3.3, v.y * 26 - 7.1, v.z * 26 + 1.9);
+    const t = Math.min(1, Math.max(0, near + wobble * 0.25));
+    const c = CREAM.clone().lerp(TOASTED, t * t * (3 - 2 * t));
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
   }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-  // a few crumbs sticking further out for a jagged edge
-  for (let i = 0; i < 7; i++) {
-    const u = Math.random() * 2 - 1;
-    const t = Math.random() * Math.PI * 2;
-    const s = Math.sqrt(1 - u * u);
-    const lobe = makeLobe(0.026 + Math.random() * 0.02, 0.85 + Math.random() * 0.3, i * 31.1 + 9.4, 2);
-    lobe.translate(s * Math.cos(t) * 0.118, u * 0.105, s * Math.sin(t) * 0.118);
-    parts.push(lobe);
-  }
+  // ---- simplex displacement along the normals -------------------------
+  const n = new THREE.Vector3();
 
-  let geo = mergeGeometries(parts, false);
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    n.fromBufferAttribute(nrm, i);
 
-  // final crumple pass across the whole cluster
-  const p = geo.attributes.position;
-  const v = new THREE.Vector3();
-  for (let j = 0; j < p.count; j++) {
-    v.fromBufferAttribute(p, j);
-    const n1 = noise.noise(v.x * 11 + 5.5, v.y * 11 + 2.2, v.z * 11 + 8.1);
-    const n2 = noise.noise(v.x * 34 - 1.3, v.y * 34 + 4.4, v.z * 34 - 6.6);
-    v.multiplyScalar(1 + n1 * 0.05 + n2 * 0.02);
-    p.setXYZ(j, v.x, v.y, v.z);
+    // frequencies are kept near the mesh resolution: a wavelength shorter
+    // than the edge spacing just aliases into jitter
+    const big = noise3(v.x * 14, v.y * 14, v.z * 14);
+    const med = noise3(v.x * 30 + 11.3, v.y * 30 - 4.1, v.z * 30 + 7.7);
+    const fine = noise3(v.x * 50 - 3.3, v.y * 50 + 9.2, v.z * 50 - 1.1);
+
+    // ridged term: where the medium field crosses zero the surface folds
+    // inward, and that reads as a crease instead of a bump
+    const crease = Math.pow(1 - Math.abs(med), 6);
+
+    v.addScaledVector(n, big * 0.013 + med * 0.006 + fine * 0.0025 - crease * 0.010);
+    pos.setXYZ(i, v.x, v.y, v.z);
   }
 
   geo.computeVertexNormals();
@@ -191,7 +215,6 @@ export function createPopcornGeometry() {
   const s = 0.175 / geo.boundingSphere.radius;
   geo.scale(s, s, s);
   geo.computeBoundingSphere();
-  applySphericalUVs(geo);
 
   return geo;
 }
