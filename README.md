@@ -11,6 +11,13 @@
 
 ## Запуск
 
+**Игра онлайн:** https://alexeynekrasovv.github.io/popcorn/
+
+Деплой на GitHub Pages идёт автоматически при каждом push в `main`
+(`.github/workflows/deploy.yml`): `npm ci`, `npm run build`, затем `dist/`
+уходит на Pages. В сборке используется относительный `base`, поэтому сайт
+работает из подпапки `/<repo>/` и не зависит от имени репозитория на хостинге.
+
 ```bash
 npm install
 npm run dev          # http://127.0.0.1:5178
