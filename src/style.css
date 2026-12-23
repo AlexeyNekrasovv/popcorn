@@ -3,7 +3,7 @@
 @font-face {
   font-family: 'Nunito';
   font-style: normal;
-  font-weight: 400 800;
+  font-weight: 200 1000;
   font-display: swap;
   src: url('./fonts/nunito-cyrillic.woff2') format('woff2');
   unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
@@ -12,7 +12,7 @@
 @font-face {
   font-family: 'Nunito';
   font-style: normal;
-  font-weight: 400 800;
+  font-weight: 200 1000;
   font-display: swap;
   src: url('./fonts/nunito-latin.woff2') format('woff2');
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
@@ -88,94 +88,59 @@ body::after {
   position: fixed;
   inset: 0;
   z-index: 5;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(46px, 12vh, 108px);
   padding: 24px;
-  background: radial-gradient(120% 95% at 50% 42%, rgba(255, 176, 112, 0.07) 20%, rgba(23, 16, 12, 0.55) 100%);
+  /* полноэкранная матовая плашка: сцена за ней размыта и притемнена */
+  background: radial-gradient(120% 95% at 50% 42%, rgba(23, 16, 12, 0.42) 30%, rgba(14, 10, 8, 0.72) 100%);
+  backdrop-filter: blur(12px) saturate(1.1);
+  -webkit-backdrop-filter: blur(12px) saturate(1.1);
   opacity: 1;
-  transition: opacity 0.85s ease;
-}
-
-/* на широком экране карточка уходит влево, стакан с зёрнами остаётся виден */
-@media (min-width: 900px) {
-  #intro {
-    justify-items: start;
-    padding-left: clamp(40px, 8vw, 132px);
-  }
+  transition:
+    opacity 0.9s ease,
+    backdrop-filter 0.9s ease,
+    -webkit-backdrop-filter 0.9s ease;
 }
 
 #intro.hidden {
   opacity: 0;
   pointer-events: none;
-}
-
-.intro-card {
-  width: min(460px, 100%);
-  padding: 44px 38px 38px;
-  text-align: center;
-  border-radius: 34px;
-  border: 1px solid rgba(255, 236, 210, 0.3);
-  background: linear-gradient(160deg, rgba(255, 244, 228, 0.2), rgba(255, 214, 170, 0.07));
-  box-shadow:
-    0 24px 60px rgba(0, 0, 0, 0.42),
-    0 0 0 1px rgba(255, 220, 180, 0.04),
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    inset 0 -1px 0 rgba(255, 190, 130, 0.1);
-  /* 16px, а не 22: сквозь матовое стекло всё же угадываются зёрна и блики */
-  backdrop-filter: blur(16px) saturate(1.2);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
-  transition:
-    transform 0.85s cubic-bezier(0.22, 0.61, 0.36, 1),
-    opacity 0.85s ease;
-}
-
-#intro.hidden .intro-card {
-  transform: translateY(-10px) scale(1.035);
-  opacity: 0;
-}
-
-.intro-kicker {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.3em;
-  text-transform: uppercase;
-  color: var(--cream-soft);
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
 }
 
 .intro-title {
-  margin: 10px 0 8px;
-  font-size: clamp(38px, 7vw, 60px);
-  font-weight: 800;
+  margin: 0;
+  font-size: clamp(40px, 10vw, 128px);
+  font-weight: 300;
   line-height: 1;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.34em;
+  /* letter-spacing добавляет хвост после последней буквы — компенсируем,
+     иначе слово уезжает влево от центра */
+  margin-right: -0.34em;
   text-transform: uppercase;
-  color: var(--cream);
+  color: #fff6ea;
   white-space: nowrap;
-  text-shadow: 0 4px 28px rgba(255, 196, 140, 0.35);
-}
-
-.intro-note {
-  margin: 0 0 26px;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.45;
-  color: var(--cream-soft);
+  text-shadow: 0 2px 30px rgba(255, 200, 140, 0.35);
 }
 
 #play {
   appearance: none;
   border: 0;
-  padding: 15px 46px 16px;
+  min-width: clamp(180px, 22vw, 300px);
+  padding: 18px 44px 19px;
   border-radius: 999px;
   font: inherit;
-  font-size: 17px;
+  font-size: clamp(15px, 1.9vw, 22px);
   font-weight: 800;
   letter-spacing: 0.06em;
-  color: var(--ink);
-  background: linear-gradient(180deg, var(--peach-hi), var(--peach));
-  box-shadow:
-    0 10px 26px rgba(217, 148, 107, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  text-transform: uppercase;
+  color: #2a1c10;
+  background: #f5c22e;
+  box-shadow: 0 12px 30px rgba(245, 194, 46, 0.28);
   cursor: pointer;
   transition:
     transform 0.15s ease,
@@ -184,11 +149,9 @@ body::after {
 }
 
 #play:hover {
-  filter: brightness(1.04);
+  filter: brightness(1.06);
   transform: translateY(-1px);
-  box-shadow:
-    0 14px 30px rgba(217, 148, 107, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  box-shadow: 0 16px 34px rgba(245, 194, 46, 0.34);
 }
 
 #play:active {
@@ -275,20 +238,8 @@ body.playing #reset {
   pointer-events: none;
 }
 
-@media (max-width: 520px) {
-  .intro-card {
-    padding: 34px 24px 30px;
-    border-radius: 28px;
-  }
-
-  .intro-note {
-    font-size: 14px;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   #intro,
-  .intro-card,
   #reset {
     transition-duration: 0.01s;
   }

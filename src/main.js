@@ -72,7 +72,6 @@ const SWAY = REDUCED_MOTION ? 0 : 1;
 const BLEND_SECONDS = REDUCED_MOTION ? 0.2 : 1.25;
 
 const introOrbit = new THREE.Spherical(3.45, 1.24, 0.16);
-const introLook = new THREE.Vector3();
 const fromPos = new THREE.Vector3();
 const fromTarget = new THREE.Vector3();
 const lookAt = new THREE.Vector3();
@@ -83,19 +82,12 @@ let blend = 0;
 
 controls.enabled = false;
 
-// на широком экране карточка стоит слева, поэтому смотрим левее стакана —
-// так он сам уезжает в правую половину кадра и не прячется под карточкой
-function introLookShift() {
-  return window.innerWidth >= 900 ? 0.5 : 0;
-}
-
 function placeIntroCamera(t) {
   introOrbit.radius = 3.45 + Math.sin(t * 0.23) * 0.05 * SWAY;
   introOrbit.phi = 1.24 + Math.sin(t * 0.19) * 0.02 * SWAY;
   introOrbit.theta = 0.16 + Math.sin(t * 0.31) * 0.16 * SWAY;
   camera.position.setFromSpherical(introOrbit).add(INTRO_TARGET);
-  introLook.set(INTRO_TARGET.x - introLookShift(), INTRO_TARGET.y, INTRO_TARGET.z);
-  camera.lookAt(introLook);
+  camera.lookAt(INTRO_TARGET);
 }
 
 placeIntroCamera(0);
@@ -123,7 +115,7 @@ function updateCamera(dt) {
 function startGame() {
   if (stage !== 'intro') return;
   fromPos.copy(camera.position);
-  fromTarget.copy(introLook);
+  fromTarget.copy(INTRO_TARGET);
   blend = 0;
   stage = 'toPlay';
   initAudio();
@@ -676,6 +668,196 @@ function spawnKernels() {
 }
 
 /* ------------------------------------------------------------------ *
+ * Искры: 3–5 крошечных жёлтых точек, вылетающих из лопнувшего зерна.
+ * Один THREE.Points на всё, без отдельных мешей: пул на 96 частиц,
+ * аддитивное смешивание, цвет гаснет к нулю — и частица исчезает.
+ * ------------------------------------------------------------------ */
+
+const SPARK_MAX = 96;
+const SPARK_LIFE_MIN = 0.26;
+const SPARK_LIFE_MAX = 0.58;
+
+const sparkPos = new Float32Array(SPARK_MAX * 3);
+const sparkCol = new Float32Array(SPARK_MAX * 3);
+const sparkState = Array.from({ length: SPARK_MAX }, () => ({
+  life: 0,
+  max: 1,
+  vx: 0,
+  vy: 0,
+  vz: 0,
+  r: 0,
+  g: 0,
+  b: 0,
+}));
+let sparkCursor = 0;
+
+const sparkGeo = new THREE.BufferGeometry();
+sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
+
+const sparkTex = (() => {
+  const size = 64;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.35, 'rgba(255,236,180,0.85)');
+  g.addColorStop(1, 'rgba(255,200,120,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  return new THREE.CanvasTexture(c);
+})();
+
+const sparkMat = new THREE.PointsMaterial({
+  size: 0.05,
+  map: sparkTex,
+  vertexColors: true,
+  transparent: true,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  // искры рождаются внутри меша попкорна и иначе отсекались бы его
+  // глубиной; для аддитивных бликов это визуально безопасно
+  depthTest: false,
+  sizeAttenuation: true,
+});
+
+const sparks = new THREE.Points(sparkGeo, sparkMat);
+sparks.frustumCulled = false;
+scene.add(sparks);
+
+function spawnSparks(x, y, z, count) {
+  for (let k = 0; k < count; k++) {
+    const i = sparkCursor;
+    sparkCursor = (sparkCursor + 1) % SPARK_MAX;
+    const s = sparkState[i];
+
+    s.max = SPARK_LIFE_MIN + Math.random() * (SPARK_LIFE_MAX - SPARK_LIFE_MIN);
+    s.life = s.max;
+
+    const a = Math.random() * Math.PI * 2;
+    const speed = 0.3 + Math.random() * 0.65;
+    s.vx = Math.cos(a) * speed;
+    s.vz = Math.sin(a) * speed;
+    s.vy = 0.45 + Math.random() * 0.85;
+
+    // тёплый жёлтый, слегка разный у каждой искры
+    const tone = 0.82 + Math.random() * 0.18;
+    s.r = 1.0 * tone;
+    s.g = 0.72 * tone;
+    s.b = 0.2 * tone;
+
+    sparkPos[i * 3] = x + (Math.random() - 0.5) * 0.06;
+    sparkPos[i * 3 + 1] = y + (Math.random() - 0.5) * 0.06;
+    sparkPos[i * 3 + 2] = z + (Math.random() - 0.5) * 0.06;
+    sparkCol[i * 3] = s.r;
+    sparkCol[i * 3 + 1] = s.g;
+    sparkCol[i * 3 + 2] = s.b;
+  }
+  sparkGeo.attributes.position.needsUpdate = true;
+  sparkGeo.attributes.color.needsUpdate = true;
+}
+
+function updateSparks(dt) {
+  let dirty = false;
+  for (let i = 0; i < SPARK_MAX; i++) {
+    const s = sparkState[i];
+    if (s.life <= 0) continue;
+    dirty = true;
+
+    s.life -= dt;
+    if (s.life <= 0) {
+      sparkCol[i * 3] = sparkCol[i * 3 + 1] = sparkCol[i * 3 + 2] = 0;
+      continue;
+    }
+
+    const drag = Math.exp(-4.5 * dt);
+    s.vx *= drag;
+    s.vz *= drag;
+    s.vy -= 2.8 * dt;
+
+    sparkPos[i * 3] += s.vx * dt;
+    sparkPos[i * 3 + 1] += s.vy * dt;
+    sparkPos[i * 3 + 2] += s.vz * dt;
+
+    const k = s.life / s.max;
+    const f = Math.pow(k, 1.5);
+    sparkCol[i * 3] = s.r * f;
+    sparkCol[i * 3 + 1] = s.g * f;
+    sparkCol[i * 3 + 2] = s.b * f;
+  }
+  if (dirty) {
+    sparkGeo.attributes.position.needsUpdate = true;
+    sparkGeo.attributes.color.needsUpdate = true;
+  }
+}
+
+function clearSparks() {
+  for (let i = 0; i < SPARK_MAX; i++) {
+    sparkState[i].life = 0;
+    sparkCol[i * 3] = sparkCol[i * 3 + 1] = sparkCol[i * 3 + 2] = 0;
+  }
+  sparkGeo.attributes.color.needsUpdate = true;
+}
+
+/* ------------------------------------------------------------------ *
+ * Микро-тряска камеры: 2–3 пикселя на хлопок, гаснет за ~0.2 с.
+ * Смещение добавляется к камере только на время рендера и сразу
+ * снимается, чтобы OrbitControls не утащил его в свои сферические
+ * координаты.
+ * ------------------------------------------------------------------ */
+
+const SHAKE_SECONDS = 0.2;
+const SHAKE_PIXELS = 3;
+
+let shakeLeft = 0;
+let shakeAmp = 0;
+const shakeOffset = new THREE.Vector3();
+const shakeRight = new THREE.Vector3();
+const shakeUp = new THREE.Vector3();
+
+function kickShake(px = SHAKE_PIXELS) {
+  shakeLeft = SHAKE_SECONDS;
+  shakeAmp = px;
+}
+
+function applyShake(dt) {
+  shakeOffset.set(0, 0, 0);
+  if (shakeLeft <= 0) return;
+
+  shakeLeft = Math.max(0, shakeLeft - dt);
+  const k = shakeLeft / SHAKE_SECONDS;
+  const fade = k * k;
+
+  const dist = camera.position.distanceTo(controls.target);
+  const worldPerPixel =
+    (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * dist) / window.innerHeight;
+
+  const amp = shakeAmp * fade * worldPerPixel;
+  const ax = (Math.random() * 2 - 1) * amp;
+  const ay = (Math.random() * 2 - 1) * amp;
+
+  camera.updateMatrixWorld();
+  shakeRight.setFromMatrixColumn(camera.matrixWorld, 0);
+  shakeUp.setFromMatrixColumn(camera.matrixWorld, 1);
+  shakeOffset
+    .copy(shakeRight)
+    .multiplyScalar(ax)
+    .addScaledVector(shakeUp, ay);
+
+  camera.position.add(shakeOffset);
+  camera.updateMatrixWorld();
+}
+
+function undoShake() {
+  if (shakeOffset.lengthSq() > 0) {
+    camera.position.sub(shakeOffset);
+    shakeOffset.set(0, 0, 0);
+    camera.updateMatrixWorld();
+  }
+}
+
+/* ------------------------------------------------------------------ *
  * Sound (synthesised, no assets)
  * ------------------------------------------------------------------ */
 
@@ -709,30 +891,32 @@ function playPop() {
 
   const ctx = audioCtx;
   const t = ctx.currentTime;
+  // каждый хлопок звучит чуть по-своему: высота гуляет на ±25%
+  const pitch = 0.78 + Math.random() * 0.5;
 
-  // low thump
+  // low thump — мягкая «подушечка» хлопка
   const osc = ctx.createOscillator();
   const g1 = ctx.createGain();
   osc.type = 'sine';
-  osc.frequency.setValueAtTime(280 + Math.random() * 160, t);
-  osc.frequency.exponentialRampToValueAtTime(64, t + 0.1);
+  osc.frequency.setValueAtTime((250 + Math.random() * 90) * pitch, t);
+  osc.frequency.exponentialRampToValueAtTime(62 * pitch, t + 0.1);
   g1.gain.setValueAtTime(0.0001, t);
-  g1.gain.exponentialRampToValueAtTime(0.22, t + 0.006);
-  g1.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+  g1.gain.exponentialRampToValueAtTime(0.2, t + 0.008);
+  g1.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
   osc.connect(g1).connect(ctx.destination);
   osc.start(t);
-  osc.stop(t + 0.16);
+  osc.stop(t + 0.17);
 
-  // husk crack
+  // husk crack — короткий шелчок шелухи, тон тоже следует за pitch
   const src = ctx.createBufferSource();
   src.buffer = noiseBuffer;
   const bp = ctx.createBiquadFilter();
   bp.type = 'bandpass';
-  bp.frequency.setValueAtTime(2200 + Math.random() * 900, t);
+  bp.frequency.setValueAtTime((2100 + Math.random() * 900) * pitch, t);
   bp.Q.value = 1.1;
   const g2 = ctx.createGain();
-  g2.gain.setValueAtTime(0.16, t);
-  g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+  g2.gain.setValueAtTime(0.13, t);
+  g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
   src.connect(bp).connect(g2).connect(ctx.destination);
   src.start(t);
 }
@@ -810,6 +994,13 @@ function popKernel(entry) {
 
   poppedCount++;
   playPop();
+
+  // искры и микро-тряска: сам «поп» без них читается как смена картинки
+  const cx = t.x;
+  const cy = t.y + 0.08;
+  const cz = t.z;
+  spawnSparks(cx, cy, cz, 3 + Math.floor(Math.random() * 3));
+  kickShake(SHAKE_PIXELS * (0.75 + Math.random() * 0.5));
 }
 
 /* ------------------------------------------------------------------ *
@@ -826,6 +1017,7 @@ function resetGame() {
   kernels.length = 0;
   kernelMeshes.length = 0;
   poppedCount = 0;
+  clearSparks();
   spawnKernels();
 }
 
@@ -939,7 +1131,10 @@ function animate() {
   syncMeshes(dt);
 
   updateCamera(dt);
+  updateSparks(dt);
+  applyShake(dt);
   composer.render();
+  undoShake();
   requestAnimationFrame(animate);
 }
 
@@ -958,16 +1153,28 @@ window.__game = {
   resetGame,
   startGame,
   renderer,
+  composer,
+  sparksLayer: sparks,
   get stage() {
     return stage;
+  },
+  sparks: () => ({
+    alive: sparkState.filter((s) => s.life > 0).length,
+    max: SPARK_MAX,
+  }),
+  get shakeLeft() {
+    return shakeLeft;
   },
   tick(frames = 60, dt = FIXED_DT) {
     for (let i = 0; i < frames; i++) {
       world.step();
       syncMeshes(dt);
       updateCamera(dt);
+      updateSparks(dt);
     }
+    applyShake(dt);
     composer.render();
+    undoShake();
   },
   // physics only, no rendering — cheap enough to call in a per-frame loop
   sim(frames = 1, dt = FIXED_DT) {
