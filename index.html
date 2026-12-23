@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
     <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#171210" />
     <title>Попкорн</title>
     <script>
       window.__errors = [];
@@ -19,15 +20,33 @@
   <body>
     <canvas id="scene"></canvas>
 
-    <div id="hud">
-      <div id="title">Попкорн</div>
-      <div id="hint">Вращай сцену мышью · кликни по зерну, чтобы оно лопнуло</div>
-    </div>
+    <!-- заставка поверх живой сцены: стакан уже виден и медленно покачивается -->
+    <section id="intro" aria-label="Заставка">
+      <div class="intro-card">
+        <div class="intro-kicker">антистресс в стакане</div>
+        <h1 class="intro-title">Попкорн</h1>
+        <p class="intro-note">Кликни по зерну — оно лопнет и подлетит.</p>
+        <button id="play" type="button">Играть</button>
+      </div>
+    </section>
 
-    <div id="controls">
-      <div id="counter"><span id="poppedCount">0</span> / <span id="totalCount">14</span></div>
-      <button id="reset" type="button">Заново</button>
-    </div>
+    <!-- в игре остаётся только иконка перезапуска -->
+    <button id="reset" type="button" aria-label="Новая порция зёрен" title="Новая порция">
+      <svg
+        viewBox="0 0 24 24"
+        width="22"
+        height="22"
+        aria-hidden="true"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M20 11.5a8 8 0 1 0-2.35 5.9" />
+        <path d="M20 4.6v6.9h-6.9" />
+      </svg>
+    </button>
 
     <div id="loading">загрузка…</div>
 

@@ -58,6 +58,90 @@ controls.zoomSpeed = 0.7;
 controls.update();
 
 /* ------------------------------------------------------------------ *
+ * Заставка и камера
+ * Пока видна заставка, сцена живая и камера медленно покачивается
+ * вокруг стакана. «Играть» плавно уводит её в игровой ракурс.
+ * ------------------------------------------------------------------ */
+
+const PLAY_POS = camera.position.clone();
+const PLAY_TARGET = controls.target.clone();
+const INTRO_TARGET = new THREE.Vector3(0, 0.5, 0);
+
+const REDUCED_MOTION = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+const SWAY = REDUCED_MOTION ? 0 : 1;
+const BLEND_SECONDS = REDUCED_MOTION ? 0.2 : 1.25;
+
+const introOrbit = new THREE.Spherical(3.45, 1.24, 0.16);
+const introLook = new THREE.Vector3();
+const fromPos = new THREE.Vector3();
+const fromTarget = new THREE.Vector3();
+const lookAt = new THREE.Vector3();
+
+let stage = 'intro'; // 'intro' → 'toPlay' → 'play'
+let introTime = 0;
+let blend = 0;
+
+controls.enabled = false;
+
+// на широком экране карточка стоит слева, поэтому смотрим левее стакана —
+// так он сам уезжает в правую половину кадра и не прячется под карточкой
+function introLookShift() {
+  return window.innerWidth >= 900 ? 0.5 : 0;
+}
+
+function placeIntroCamera(t) {
+  introOrbit.radius = 3.45 + Math.sin(t * 0.23) * 0.05 * SWAY;
+  introOrbit.phi = 1.24 + Math.sin(t * 0.19) * 0.02 * SWAY;
+  introOrbit.theta = 0.16 + Math.sin(t * 0.31) * 0.16 * SWAY;
+  camera.position.setFromSpherical(introOrbit).add(INTRO_TARGET);
+  introLook.set(INTRO_TARGET.x - introLookShift(), INTRO_TARGET.y, INTRO_TARGET.z);
+  camera.lookAt(introLook);
+}
+
+placeIntroCamera(0);
+
+function easeInOutCubic(x) {
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+}
+
+function updateCamera(dt) {
+  if (stage === 'intro') {
+    introTime += dt;
+    placeIntroCamera(introTime);
+  } else if (stage === 'toPlay') {
+    blend = Math.min(1, blend + dt / BLEND_SECONDS);
+    const e = easeInOutCubic(blend);
+    camera.position.lerpVectors(fromPos, PLAY_POS, e);
+    lookAt.lerpVectors(fromTarget, PLAY_TARGET, e);
+    camera.lookAt(lookAt);
+    if (blend >= 1) enterPlay();
+  } else {
+    controls.update();
+  }
+}
+
+function startGame() {
+  if (stage !== 'intro') return;
+  fromPos.copy(camera.position);
+  fromTarget.copy(introLook);
+  blend = 0;
+  stage = 'toPlay';
+  initAudio();
+  document.getElementById('intro')?.classList.add('hidden');
+}
+
+function enterPlay() {
+  stage = 'play';
+  camera.position.copy(PLAY_POS);
+  controls.target.copy(PLAY_TARGET);
+  controls.enabled = true;
+  controls.update();
+  document.body.classList.add('playing');
+}
+
+document.getElementById('play')?.addEventListener('click', startGame);
+
+/* ------------------------------------------------------------------ *
  * Post-processing: ambient occlusion
  * Contact darkening in the gaps between kernels and where they meet
  * the glass is what makes the pile read as solid objects instead of
@@ -522,10 +606,6 @@ const kernels = [];
 const kernelMeshes = [];
 let poppedCount = 0;
 
-const counterEl = document.getElementById('poppedCount');
-const totalEl = document.getElementById('totalCount');
-totalEl.textContent = String(KERNEL_COUNT);
-
 function randomInDisc(radius) {
   const a = Math.random() * Math.PI * 2;
   const d = Math.sqrt(Math.random()) * radius;
@@ -729,13 +809,7 @@ function popKernel(entry) {
   );
 
   poppedCount++;
-  counterEl.textContent = String(poppedCount);
   playPop();
-
-  if (poppedCount === KERNEL_COUNT) {
-    const hint = document.getElementById('hint');
-    if (hint) hint.textContent = 'Всё лопнуло. Нажми «Заново», чтобы повторить.';
-  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -752,9 +826,6 @@ function resetGame() {
   kernels.length = 0;
   kernelMeshes.length = 0;
   poppedCount = 0;
-  counterEl.textContent = '0';
-  const hint = document.getElementById('hint');
-  if (hint) hint.textContent = 'Вращай сцену мышью · кликни по зерну, чтобы оно лопнуло';
   spawnKernels();
 }
 
@@ -867,7 +938,7 @@ function animate() {
 
   syncMeshes(dt);
 
-  controls.update();
+  updateCamera(dt);
   composer.render();
   requestAnimationFrame(animate);
 }
@@ -885,13 +956,17 @@ window.__game = {
   camera,
   popKernel,
   resetGame,
+  startGame,
   renderer,
+  get stage() {
+    return stage;
+  },
   tick(frames = 60, dt = FIXED_DT) {
     for (let i = 0; i < frames; i++) {
       world.step();
       syncMeshes(dt);
+      updateCamera(dt);
     }
-    controls.update();
     composer.render();
   },
   // physics only, no rendering — cheap enough to call in a per-frame loop
