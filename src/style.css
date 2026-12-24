@@ -112,19 +112,13 @@ body::after {
   -webkit-backdrop-filter: blur(0px);
 }
 
-.intro-title {
-  margin: 0;
-  font-size: clamp(40px, 10vw, 128px);
-  font-weight: 300;
-  line-height: 1;
-  letter-spacing: 0.34em;
-  /* letter-spacing добавляет хвост после последней буквы — компенсируем,
-     иначе слово уезжает влево от центра */
-  margin-right: -0.34em;
-  text-transform: uppercase;
-  color: #fff6ea;
-  white-space: nowrap;
-  text-shadow: 0 2px 30px rgba(255, 200, 140, 0.35);
+.intro-logo {
+  display: block;
+  width: clamp(260px, 36vw, 470px);
+  height: auto;
+  user-select: none;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 10px rgba(0, 0, 0, 0.45)) drop-shadow(0 2px 26px rgba(255, 200, 140, 0.22));
 }
 
 #play {
